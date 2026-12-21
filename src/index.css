@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #0a0705;
+    font-family: "Trebuchet MS", "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+}
+
+.font-hud-mono {
+  font-family: "Consolas", "Monaco", "Courier New", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.crt-scanlines {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.14) 3px,
+    rgba(0, 0, 0, 0.14) 4px
+  );
+  pointer-events: none;
+}
+
+.modal-scroll {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+}
+
+.safe-modal-inset {
+  padding-top: var(--safe-top, max(0.5rem, env(safe-area-inset-top, 0px)));
+  padding-right: var(--safe-right, max(0.5rem, env(safe-area-inset-right, 0px)));
+  padding-bottom: var(--safe-bottom, max(0.5rem, env(safe-area-inset-bottom, 0px)));
+  padding-left: var(--safe-left, max(0.5rem, env(safe-area-inset-left, 0px)));
+}
+
+button:focus-visible,
+input:focus-visible,
+a:focus-visible {
+  outline: 2px solid #fbbf24;
+  outline-offset: 2px;
+}

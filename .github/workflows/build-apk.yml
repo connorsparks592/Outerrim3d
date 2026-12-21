@@ -1,0 +1,104 @@
+name: Build Android APK (Retroid Pocket 5 / Mobile)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set Android SDK Environment
+        run: |
+          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" >> $GITHUB_ENV
+
+      - name: Install dependencies & build web dist
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+
+      - name: Bootstrap Capacitor Android project
+        run: |
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/android@7 @capacitor/cli@7
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Configure AndroidManifest for Gamepad & Landscape
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "android/app/src/main/AndroidManifest.xml";
+            if (!fs.existsSync(p)) process.exit(0);
+            let xml = fs.readFileSync(p, "utf8");
+            if (!xml.includes("android.hardware.gamepad")) {
+              xml = xml.replace(
+                "<application",
+                "    <uses-feature android:name=\"android.hardware.gamepad\" android:required=\"false\" />\n    <application"
+              );
+            }
+            xml = xml.replace(
+              /<activity([^>]*android:name="\.MainActivity"[^>]*)>/,
+              (m, attrs) => {
+                let next = attrs;
+                if (!/screenOrientation/.test(next)) {
+                  next += " android:screenOrientation=\"sensorLandscape\"";
+                }
+                if (/android:configChanges="[^"]*"/.test(next)) {
+                  next = next.replace(
+                    /android:configChanges="([^"]*)"/,
+                    "android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode|navigation\""
+                  );
+                } else {
+                  next += " android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode|navigation\"";
+                }
+                return "<activity" + next + ">";
+              }
+            );
+            fs.writeFileSync(p, xml);
+          '
+
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../OuterRim-MosKorr-debug.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OuterRim-MosKorr-debug-apk
+          path: OuterRim-MosKorr-debug.apk
+          retention-days: 30
+
+      - name: Attach APK to Tag Release (if tagged)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: OuterRim-MosKorr-debug.apk
+
