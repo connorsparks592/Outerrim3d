@@ -1555,27 +1555,56 @@ export default function App() {
     const announcer = new PodraceAnnouncer();
     announcerRef.current = announcer;
 
-    // Software WebGL detection (never alters scene objects/layout, only GPU cost)
-    const isSoftwareGl = (() => {
-      const gl = document.createElement('canvas').getContext('webgl2');
-      if (!gl) return true;
-      const ext = gl.getExtension('WEBGL_debug_renderer_info');
-      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-      const gpu = String(gl.getParameter(param));
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-    })();
-
     // Modern PS2 HD Remaster ("4K 60") Native-Resolution Renderer
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-      stencil: false,
-      preserveDrawingBuffer: true,
-      failIfMajorPerformanceCaveat: false,
-    });
-    const initW = container.clientWidth || 1280;
-    const initH = container.clientHeight || 720;
+    // Avoid creating & losing a throwaway WebGL2 context (can blank Android Chrome/Firefox GPU drivers).
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: 'default',
+        stencil: false,
+        preserveDrawingBuffer: true,
+        failIfMajorPerformanceCaveat: false,
+      });
+    } catch {
+      renderer = new THREE.WebGLRenderer({
+        antialias: false,
+        failIfMajorPerformanceCaveat: false,
+      });
+    }
+    const isSoftwareGl = (() => {
+      try {
+        const gl = renderer.getContext();
+        if (!gl) return true;
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+        const gpu = String(gl.getParameter(param) || '');
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return false;
+      }
+    })();
+    let contextLost = false;
+    const onWebGlContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+    };
+    const onWebGlContextRestored = () => {
+      contextLost = false;
+      if (renderer.shadowMap.enabled) {
+        renderer.shadowMap.needsUpdate = true;
+      }
+      const w = Math.max(1, container.clientWidth || window.innerWidth || 640);
+      const h = Math.max(1, container.clientHeight || window.innerHeight || 480);
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onWebGlContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', onWebGlContextRestored, false);
+
+    const initW = Math.max(1, container.clientWidth || window.innerWidth || 1280);
+    const initH = Math.max(1, container.clientHeight || window.innerHeight || 720);
     const initPerfTier = selectInitialPerfTier({
       isSoftwareGl,
       isTouchDevice: navigator.maxTouchPoints > 0 || window.matchMedia?.('(pointer: coarse)')?.matches,
@@ -6903,24 +6932,37 @@ export default function App() {
           renderer.shadowMap.needsUpdate = true;
         }
       }
-      renderer.setRenderTarget(null);
-      renderer.render(scene, camera);
+      if (!contextLost) {
+        renderer.setRenderTarget(null);
+        renderer.render(scene, camera);
+      }
 
-      if (isSoftwareGl) afterDraw(tick);
-      else frameId = requestAnimationFrame(tick);
+      if (isSoftwareGl) afterDraw(safeTick);
+      else frameId = requestAnimationFrame(safeTick);
     }
 
-    try {
-      tick();
-    } catch (err) {
-      console.error('[OuterRim] Initial frame fallback:', err);
-      frameId = requestAnimationFrame(tick);
-    }
+    let consecutiveTickErrors = 0;
+    const safeTick = () => {
+      if (disposed) return;
+      try {
+        tick();
+        consecutiveTickErrors = 0;
+      } catch (err) {
+        consecutiveTickErrors += 1;
+        console.error('[OuterRim] Frame error:', err);
+        if (consecutiveTickErrors < 30 && !disposed) {
+          frameId = requestAnimationFrame(safeTick);
+        }
+      }
+    };
+    safeTick();
 
     return () => {
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      renderer.domElement.removeEventListener('webglcontextlost', onWebGlContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onWebGlContextRestored);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       canvasEl.removeEventListener('pointerdown', onPointerDown);
@@ -6954,17 +6996,17 @@ export default function App() {
   return (
     <div
       ref={viewportRef}
-      className="w-full h-full min-h-[100dvh] bg-[#090604] flex items-center justify-center overflow-hidden"
+      className="fixed inset-0 w-full h-full bg-[#090604] overflow-hidden"
     >
       {/* Dreamcast / PS2 Scaled Viewport */}
       <div
-        className="relative w-full h-full max-w-full max-h-full bg-black overflow-hidden flex items-center justify-center border-0"
+        className="absolute inset-0 w-full h-full bg-black overflow-hidden border-0"
         style={
           {
             '--safe-top': 'max(0.5rem, env(safe-area-inset-top, 0px))',
             '--safe-right': 'max(0.5rem, env(safe-area-inset-right, 0px))',
             '--safe-bottom': 'max(0.5rem, env(safe-area-inset-bottom, 0px))',
-            '--safe-left': 'max(0.5rem, env(safe-area-inset-bottom, 0px))',
+            '--safe-left': 'max(0.5rem, env(safe-area-inset-left, 0px))',
           } as React.CSSProperties
         }
       >
